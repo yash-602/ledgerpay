@@ -1,0 +1,18 @@
+spring:
+  application:
+    name: ledgerpay
+  datasource:
+    url: jdbc:h2:mem:ledgerpay;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    open-in-view: false
+  h2:
+    console:
+      enabled: true  
+server:
+  port: 8080
+ledgerpay:
+  default-currency: INR
