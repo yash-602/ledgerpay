@@ -32,7 +32,7 @@ management:
 ledgerpay:
   default-currency: INR
   supported-currencies: INR,USD
-  public-base-url: ${RENDER_EXTERNAL_URL:http://localhost:8080}
+  public-base-url: ${RENDER_EXTERNAL_URL:http://localhost:${server.port}}
   payments:
     fee-basis-points: 200
   fraud:
@@ -44,7 +44,7 @@ ledgerpay:
     anomaly-min-history: 3
   webhooks:
     dispatcher-enabled: true
-    poll-interval: 2s
+    poll-interval: PT2S
     batch-size: 20
     max-attempts: 8
     base-backoff: 5s
