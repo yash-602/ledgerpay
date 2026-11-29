@@ -1,12 +1,14 @@
 package com.ledgerpay.ledger;
 
+import com.ledgerpay.account.Account;
 import com.ledgerpay.common.BusinessRuleException;
-
-import java.util.UUID;
+import com.ledgerpay.common.Money;
 
 public class InsufficientFundsException extends BusinessRuleException {
 
-    public InsufficientFundsException(UUID accountId, long balance, long requested) {
-        super("Insufficient funds in account " + accountId + ": balance " + balance + ", requested " + requested);
+    public InsufficientFundsException(Account account, long requested) {
+        super("Insufficient funds in " + account.getName() + " (" + account.getId() + "): balance "
+                + Money.format(account.getBalance(), account.getCurrency()) + ", requested "
+                + Money.format(requested, account.getCurrency()));
     }
 }

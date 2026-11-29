@@ -1,5 +1,7 @@
 package com.ledgerpay.fraud;
 
+import com.ledgerpay.common.Money;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -19,9 +21,12 @@ public class FraudRules {
     static final int ANOMALY_SCORE = 40;
 
     private final FraudProperties props;
+    private final String currency;
 
-    public FraudRules(FraudProperties props) {
+    /** currency is only used to format amounts in the human-readable reasons. */
+    public FraudRules(FraudProperties props, String currency) {
         this.props = props;
+        this.currency = currency;
     }
 
     /**
@@ -36,7 +41,8 @@ public class FraudRules {
         boolean review = false;
 
         if (amount > props.maxAmount()) {
-            reasons.add("AMOUNT_LIMIT: amount " + amount + " exceeds the single-transaction limit of " + props.maxAmount());
+            reasons.add("AMOUNT_LIMIT: " + Money.format(amount, currency) + " exceeds the single-payment limit of "
+                    + Money.format(props.maxAmount(), currency));
             score += AMOUNT_LIMIT_SCORE;
             decline = true;
         }
@@ -51,8 +57,8 @@ public class FraudRules {
         if (recentAmounts.size() >= props.anomalyMinHistory() && amount >= props.anomalyMinAmount()) {
             double average = recentAmounts.stream().mapToLong(Long::longValue).average().orElse(0);
             if (average > 0 && amount > average * props.anomalyMultiplier()) {
-                reasons.add(String.format("ANOMALY: amount is %.1fx this account's recent average of %.0f",
-                        amount / average, average));
+                reasons.add(String.format("ANOMALY: amount is %.1fx this account's recent average of %s",
+                        amount / average, Money.format(Math.round(average), currency)));
                 score += ANOMALY_SCORE;
                 review = true;
             }

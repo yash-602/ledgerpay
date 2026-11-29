@@ -2,7 +2,10 @@ package com.ledgerpay.ledger;
 
 import com.ledgerpay.account.Account;
 import com.ledgerpay.account.AccountRepository;
+import com.ledgerpay.common.Money;
 import com.ledgerpay.common.NotFoundException;
+import com.ledgerpay.trace.Trace;
+import com.ledgerpay.trace.Trace.Stage;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
@@ -11,6 +14,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -47,18 +51,30 @@ public class LedgerService {
      */
     @Transactional
     public JournalTransaction post(Posting posting) {
+        Trace.onTransactionEnd();
         validateShape(posting.lines());
         Map<UUID, Account> locked = lockAccounts(posting.lines());
         validateSingleCurrency(locked);
+        String currency = locked.values().iterator().next().getCurrency();
+        Trace.step(Stage.VALIDATION, "Double-entry rules pass",
+                posting.lines().size() + " entries, sum = 0, one currency (" + currency + "), no zero amounts, no repeated account.");
         validateSufficientFunds(posting.lines(), locked);
 
         JournalTransaction txn = new JournalTransaction(posting);
+        List<Map<String, Object>> traced = new ArrayList<>();
         for (EntryLine line : posting.lines()) {
             Account account = locked.get(line.accountId());
+            long before = account.getBalance();
             txn.addEntry(account, line.amount());
             account.applyEntry(line.amount());
+            traced.add(Trace.data("account", account.getName(), "amount", line.amount(),
+                    "balanceBefore", before, "balanceAfter", account.getBalance()));
         }
-        return transactions.save(txn);
+        JournalTransaction saved = transactions.save(txn);
+        Trace.step(Stage.LEDGER, "Journal transaction written: " + posting.type(),
+                "Inserted " + posting.lines().size() + " immutable ledger entries and updated the cached balances in the same transaction.",
+                Trace.data("currency", currency, "entries", traced));
+        return saved;
     }
 
     /** Manual journal entry, e.g. a correction by an operator. */
@@ -139,11 +155,19 @@ public class LedgerService {
 
         entityManager.flush(); // never let refresh() discard an unflushed change
         Map<UUID, Account> locked = new HashMap<>();
+        int position = 1;
         for (UUID id : ordered) {
             Account account = accounts.findById(id)
                     .orElseThrow(() -> new NotFoundException("Account not found: " + id));
+            long t0 = System.nanoTime();
             entityManager.refresh(account, LockModeType.PESSIMISTIC_WRITE);
+            double waitedMs = Math.round((System.nanoTime() - t0) / 10_000.0) / 100.0;
             locked.put(id, account);
+            Trace.step(Stage.LOCK, "Locked " + account.getName(),
+                    "SELECT ... FOR UPDATE, lock " + position++ + " of " + ordered.size() + " (ascending id order). "
+                            + "Balance read under the lock: " + Money.format(account.getBalance(), account.getCurrency())
+                            + (waitedMs > 20 ? ". Waited " + waitedMs + " ms for another transaction to release this row." : "."),
+                    Trace.data("account", account.getName(), "balance", account.getBalance(), "lockWaitMs", waitedMs));
         }
         return locked;
     }
@@ -168,9 +192,15 @@ public class LedgerService {
             } catch (ArithmeticException e) {
                 throw new InvalidTransactionException("Entry amounts overflow");
             }
+            String balance = Money.format(account.getBalance(), account.getCurrency());
+            String needed = Money.format(-line.amount(), account.getCurrency());
             if (after < 0) {
-                throw new InsufficientFundsException(account.getId(), account.getBalance(), -line.amount());
+                Trace.step(Stage.FUNDS, "Insufficient funds: " + account.getName(),
+                        "Balance " + balance + " cannot cover " + needed + ". Customer accounts may never go below zero.");
+                throw new InsufficientFundsException(account, -line.amount());
             }
+            Trace.step(Stage.FUNDS, "Funds check passed: " + account.getName(),
+                    "Balance " + balance + " covers " + needed + ".");
         }
     }
 }

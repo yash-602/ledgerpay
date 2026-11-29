@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ledgerpay.common.BadRequestException;
 import com.ledgerpay.common.BusinessRuleException;
 import com.ledgerpay.common.ConflictException;
+import com.ledgerpay.trace.Trace;
+import com.ledgerpay.trace.Trace.Stage;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -59,19 +61,28 @@ public class IdempotencyService {
         if (existing.isPresent()) {
             return replay(existing.get(), requestHash);
         }
+        Trace.step(Stage.IDEMPOTENCY, "New Idempotency-Key", "No earlier request used key " + shortKey(key) + ", so this one is processed.");
 
         try {
             return tx.execute(status -> {
+                Trace.onTransactionEnd();
                 IdempotencyRecord record = records.saveAndFlush(new IdempotencyRecord(scope, key, requestHash));
+                Trace.step(Stage.IDEMPOTENCY, "Key claimed",
+                        "Inserted the key inside the same database transaction as the work below. UNIQUE(scope, key) makes a "
+                                + "simultaneous duplicate fail at this exact point.");
                 ResponseEntity<?> response = action.get();
                 JsonNode body = json.valueToTree(response.getBody());
                 record.complete(response.getStatusCode().value(), body.toString());
+                Trace.step(Stage.IDEMPOTENCY, "Response stored with the key",
+                        "HTTP " + response.getStatusCode().value() + " saved in the same transaction, so a retry gets exactly this response.");
                 return ResponseEntity.status(response.getStatusCode())
                         .header(REPLAYED_HEADER, "false")
                         .body(body);
             });
         } catch (DataIntegrityViolationException e) {
             // Lost the race: another request with the same key committed first.
+            Trace.step(Stage.IDEMPOTENCY, "Lost the race to a duplicate request",
+                    "Another request with the same key inserted it first, so this transaction was rolled back and does nothing.");
             return records.findByScopeAndIdemKey(scope, key)
                     .map(record -> replay(record, requestHash))
                     .orElseThrow(() -> new ConflictException(
@@ -81,8 +92,13 @@ public class IdempotencyService {
 
     private ResponseEntity<JsonNode> replay(IdempotencyRecord record, String requestHash) {
         if (!record.getRequestHash().equals(requestHash)) {
+            Trace.step(Stage.IDEMPOTENCY, "Key reused with a different body",
+                    "The stored request hash does not match. Rejected instead of silently replaying a different operation.");
             throw new BusinessRuleException("Idempotency-Key was already used with a different request body");
         }
+        Trace.step(Stage.IDEMPOTENCY, "Key seen before: replaying the stored response",
+                "The original request already committed. Nothing runs again: no risk check, no locks, no ledger writes.",
+                Trace.data("originalStatus", record.getResponseStatus()));
         try {
             return ResponseEntity.status(record.getResponseStatus())
                     .header(REPLAYED_HEADER, "true")
@@ -90,6 +106,10 @@ public class IdempotencyService {
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Stored idempotent response is corrupt", e);
         }
+    }
+
+    private static String shortKey(String key) {
+        return key.length() > 8 ? key.substring(0, 8) + "..." : key;
     }
 
     private static void validateKey(String key) {

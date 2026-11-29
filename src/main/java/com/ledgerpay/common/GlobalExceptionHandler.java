@@ -1,5 +1,7 @@
 package com.ledgerpay.common;
 
+import com.ledgerpay.ledger.InvalidTransactionException;
+import com.ledgerpay.trace.Trace;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.CannotAcquireLockException;
@@ -36,6 +38,9 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BusinessRuleException.class)
     public ProblemDetail handleBusinessRule(BusinessRuleException ex) {
+        if (ex instanceof InvalidTransactionException) {
+            Trace.step(Trace.Stage.VALIDATION, "Rejected by double-entry rules", ex.getMessage());
+        }
         return problem(HttpStatus.UNPROCESSABLE_ENTITY, "Business rule violated", ex.getMessage());
     }
 
@@ -52,6 +57,9 @@ public class GlobalExceptionHandler {
     /** Another request changed the same resource first (@Version check failed). */
     @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
     public ProblemDetail handleOptimisticLock(ObjectOptimisticLockingFailureException ex) {
+        Trace.step(Trace.Stage.STATE, "Optimistic lock conflict",
+                "UPDATE ... WHERE version = ? matched 0 rows: another request changed this payment first, "
+                        + "so this whole transaction, ledger entries included, was rolled back.");
         return problem(HttpStatus.CONFLICT, "Concurrent modification",
                 "The resource was modified by another request. Fetch it again and retry.");
     }

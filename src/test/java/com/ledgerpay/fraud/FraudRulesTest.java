@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FraudRulesTest {
 
     private final FraudRules rules = new FraudRules(new FraudProperties(
-            5_000_000, 5, Duration.ofSeconds(60), 5, 500_000, 3));
+            5_000_000, 5, Duration.ofSeconds(60), 5, 500_000, 3), "INR");
 
     @Test
     void ordinaryPaymentIsApproved() {

@@ -79,8 +79,12 @@ public class WebhookController {
     }
 
     @GetMapping("/deliveries")
-    public List<DeliveryResponse> deliveries(@RequestParam(defaultValue = "50") int limit) {
-        return webhooks.recentDeliveries(Math.max(1, Math.min(limit, 200))).stream().map(DeliveryResponse::from).toList();
+    public List<DeliveryResponse> deliveries(@RequestParam(required = false) UUID accountId,
+                                             @RequestParam(defaultValue = "50") int limit) {
+        var list = accountId != null
+                ? webhooks.deliveriesForAccount(accountId)
+                : webhooks.recentDeliveries(Math.max(1, Math.min(limit, 200)));
+        return list.stream().map(DeliveryResponse::from).toList();
     }
 
     @PostMapping("/deliveries/{id}/retry")

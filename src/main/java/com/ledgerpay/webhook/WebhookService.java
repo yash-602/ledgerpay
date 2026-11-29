@@ -55,6 +55,11 @@ public class WebhookService {
         return deliveries.findAllByOrderByCreatedAtDesc(PageRequest.of(0, limit));
     }
 
+    @Transactional(readOnly = true)
+    public List<WebhookDelivery> deliveriesForAccount(UUID accountId) {
+        return deliveries.findForAccount(accountId);
+    }
+
     /** Manually re-queue a dead-lettered delivery, e.g. after the merchant fixed their server. */
     @Transactional
     public WebhookDelivery retry(UUID deliveryId) {

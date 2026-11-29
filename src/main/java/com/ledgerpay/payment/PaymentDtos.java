@@ -31,13 +31,13 @@ public final class PaymentDtos {
     }
 
     public record PaymentResponse(UUID id, UUID merchantAccountId, UUID customerAccountId, long amount,
-                                  String currency, PaymentStatus status, long feeAmount, long refundedAmount,
-                                  long refundableAmount, String description, String failureReason,
+                                  String currency, PaymentStatus status, long feeAmount, long feeRefunded,
+                                  long refundedAmount, long refundableAmount, String description, String failureReason,
                                   Instant createdAt, Instant updatedAt) {
 
         public static PaymentResponse from(Payment p) {
             return new PaymentResponse(p.getId(), p.getMerchantAccountId(), p.getCustomerAccountId(), p.getAmount(),
-                    p.getCurrency(), p.getStatus(), p.getFeeAmount(), p.getRefundedAmount(),
+                    p.getCurrency(), p.getStatus(), p.getFeeAmount(), p.getFeeRefunded(), p.getRefundedAmount(),
                     p.getStatus() == PaymentStatus.CAPTURED || p.getStatus() == PaymentStatus.PARTIALLY_REFUNDED
                             ? p.refundableAmount() : 0,
                     p.getDescription(), p.getFailureReason(), p.getCreatedAt(), p.getUpdatedAt());

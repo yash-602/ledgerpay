@@ -2,6 +2,8 @@ package com.ledgerpay.webhook;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ledgerpay.trace.Trace;
+import com.ledgerpay.trace.Trace.Stage;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,8 +40,13 @@ public class WebhookPublisher {
     public void publish(UUID accountId, String eventType, Object data) {
         var targets = endpoints.findByAccountIdAndActiveTrue(accountId);
         if (targets.isEmpty()) {
+            Trace.step(Stage.OUTBOX, "No webhook endpoint registered", "Nothing to queue for " + eventType + ".");
             return;
         }
+        Trace.step(Stage.OUTBOX, "Webhook event queued: " + eventType,
+                "Written to the webhook_deliveries outbox in this same transaction. A background dispatcher sends it after "
+                        + "commit; if the transaction rolls back, the event disappears with it.",
+                Trace.data("eventType", eventType, "endpoints", targets.size()));
 
         UUID eventId = UUID.randomUUID();
         Map<String, Object> event = new LinkedHashMap<>();

@@ -16,5 +16,12 @@ public interface WebhookDeliveryRepository extends JpaRepository<WebhookDelivery
 
     List<WebhookDelivery> findAllByOrderByCreatedAtDesc(Pageable pageable);
 
+    @Query("""
+            select d from WebhookDelivery d
+            where d.endpointId in (select e.id from WebhookEndpoint e where e.accountId = :accountId)
+            order by d.createdAt asc
+            """)
+    List<WebhookDelivery> findForAccount(@Param("accountId") UUID accountId);
+
     long countByStatus(DeliveryStatus status);
 }
