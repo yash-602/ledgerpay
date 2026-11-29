@@ -6,6 +6,7 @@ services:
     name: ledgerpay
     runtime: docker
     plan: free
+    region: singapore   # same region as the Neon database
     healthCheckPath: /actuator/health
     autoDeploy: true
     envVars:
