@@ -1,0 +1,20 @@
+name: Keep demo awake
+
+# The free Render instance sleeps after 15 minutes without traffic and takes a few
+# minutes to cold start. Pinging the health endpoint every 10 minutes keeps the live
+# demo responsive for anyone opening the link.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Ping health endpoint
+        run: |
+          curl --fail --silent --show-error \
+               --max-time 240 --retry 2 --retry-delay 10 \
+               https://ledgerpay-b3af.onrender.com/actuator/health
