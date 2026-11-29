@@ -2,6 +2,15 @@ target/
 *.class
 *.log
 
+# Frontend
+frontend/node_modules/
+frontend/dist/
+# Built by "npm run build"; generated, never committed
+src/main/resources/static/
+
+# Load test output
+loadtest-results.json
+
 # IDE
 .idea/
 *.iml
