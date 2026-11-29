@@ -1,7 +1,9 @@
 package com.ledgerpay.ledger;
 
-/** Thrown when a transaction breaks a ledger rule (unbalanced, too few entries, mixed currency...). */
-public class InvalidTransactionException extends RuntimeException {
+import com.ledgerpay.common.BusinessRuleException;
+
+/** A transaction breaks a double-entry rule (unbalanced, too few entries, mixed currency...). */
+public class InvalidTransactionException extends BusinessRuleException {
 
     public InvalidTransactionException(String message) {
         super(message);

@@ -21,14 +21,16 @@ public final class AccountDtos {
             @NotBlank @Pattern(regexp = "[A-Z]{3}", message = "must be a 3-letter ISO currency code") String currency) {
     }
 
-    public record AccountResponse(UUID id, String name, AccountType type, String currency, Instant createdAt) {
+    /** balance is in minor units, e.g. 150050 = INR 1500.50. */
+    public record AccountResponse(UUID id, String name, AccountType type, String systemCode,
+                                  String currency, long balance, Instant createdAt) {
 
-        static AccountResponse from(Account a) {
-            return new AccountResponse(a.getId(), a.getName(), a.getType(), a.getCurrency(), a.getCreatedAt());
+        public static AccountResponse from(Account a) {
+            return new AccountResponse(a.getId(), a.getName(), a.getType(), a.getSystemCode(),
+                    a.getCurrency(), a.getBalance(), a.getCreatedAt());
         }
     }
 
-    /** balanceMinor is in minor units, e.g. 150050 = INR 1500.50. */
-    public record BalanceResponse(UUID accountId, String currency, long balanceMinor) {
+    public record BalanceResponse(UUID accountId, String currency, long balance) {
     }
 }

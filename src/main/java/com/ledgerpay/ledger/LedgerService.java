@@ -3,16 +3,21 @@ package com.ledgerpay.ledger;
 import com.ledgerpay.account.Account;
 import com.ledgerpay.account.AccountRepository;
 import com.ledgerpay.common.NotFoundException;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 /**
  * The only way money moves in the system. Every rule of double-entry
@@ -24,36 +29,69 @@ public class LedgerService {
     private final AccountRepository accounts;
     private final JournalTransactionRepository transactions;
     private final LedgerEntryRepository entries;
+    private final EntityManager entityManager;
 
     public LedgerService(AccountRepository accounts,
                          JournalTransactionRepository transactions,
-                         LedgerEntryRepository entries) {
+                         LedgerEntryRepository entries,
+                         EntityManager entityManager) {
         this.accounts = accounts;
         this.transactions = transactions;
         this.entries = entries;
+        this.entityManager = entityManager;
     }
 
     /**
-     * Validates and records a transaction atomically: either the transaction and
-     * all of its entries are saved, or (on any exception) nothing is.
+     * Validates and records a transaction atomically: the transaction, all of its
+     * entries and the cached balance updates are committed together, or not at all.
      */
     @Transactional
-    public JournalTransaction post(String description, List<EntryLine> lines) {
-        validateShape(lines);
-        Map<UUID, Account> accountsById = loadAccounts(lines);
-        validateSingleCurrency(accountsById);
+    public JournalTransaction post(Posting posting) {
+        validateShape(posting.lines());
+        Map<UUID, Account> locked = lockAccounts(posting.lines());
+        validateSingleCurrency(locked);
+        validateSufficientFunds(posting.lines(), locked);
 
-        JournalTransaction txn = new JournalTransaction(description);
-        for (EntryLine line : lines) {
-            txn.addEntry(accountsById.get(line.accountId()), line.amount());
+        JournalTransaction txn = new JournalTransaction(posting);
+        for (EntryLine line : posting.lines()) {
+            Account account = locked.get(line.accountId());
+            txn.addEntry(account, line.amount());
+            account.applyEntry(line.amount());
         }
         return transactions.save(txn);
     }
 
-    /** Sum of every entry in the ledger. Anything other than 0 means a bug. */
+    /** Manual journal entry, e.g. a correction by an operator. */
+    @Transactional
+    public JournalTransaction post(String description, List<EntryLine> lines) {
+        return post(Posting.of(TransactionType.ADJUSTMENT, description, lines));
+    }
+
     @Transactional(readOnly = true)
     public long ledgerTotal() {
         return entries.sumAll();
+    }
+
+    @Transactional(readOnly = true)
+    public List<JournalTransaction> recent(int limit) {
+        List<JournalTransaction> result = transactions.findAllByOrderByCreatedAtDesc(PageRequest.of(0, limit));
+        result.forEach(t -> t.getEntries().size()); // load entries while the session is open
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public List<JournalTransaction> forPayment(UUID paymentId) {
+        List<JournalTransaction> result = transactions.findByPaymentIdOrderByCreatedAtAsc(paymentId);
+        result.forEach(t -> t.getEntries().size());
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public Page<LedgerEntry> statement(UUID accountId, Pageable pageable) {
+        if (!accounts.existsById(accountId)) {
+            throw new NotFoundException("Account not found: " + accountId);
+        }
+        return entries.findByAccountIdOrderByCreatedAtDesc(accountId, pageable);
     }
 
     private void validateShape(List<EntryLine> lines) {
@@ -73,7 +111,6 @@ public class LedgerService {
             if (!seen.add(line.accountId())) {
                 throw new InvalidTransactionException("An account may appear only once per transaction: " + line.accountId());
             }
-            // addExact throws instead of silently wrapping around on overflow
             try {
                 sum = Math.addExact(sum, line.amount());
             } catch (ArithmeticException e) {
@@ -86,23 +123,54 @@ public class LedgerService {
         }
     }
 
-    private Map<UUID, Account> loadAccounts(List<EntryLine> lines) {
-        Set<UUID> ids = lines.stream().map(EntryLine::accountId).collect(Collectors.toSet());
-        Map<UUID, Account> found = accounts.findAllById(ids).stream()
-                .collect(Collectors.toMap(Account::getId, Function.identity()));
+    /**
+     * Locks every account row with SELECT ... FOR UPDATE, always in ascending id order.
+     * A fixed global lock order means two transactions can never each hold a lock the
+     * other is waiting for, which is what causes deadlocks (A->B while B->A).
+     *
+     * refresh() rather than a locking query: if the caller already loaded this account
+     * earlier in the transaction, Hibernate would hand back that cached object with its
+     * old balance. refresh(..., PESSIMISTIC_WRITE) re-reads the row while locking it, so
+     * the balance we check is the latest committed one.
+     */
+    private Map<UUID, Account> lockAccounts(List<EntryLine> lines) {
+        Set<UUID> ordered = new TreeSet<>();
+        lines.forEach(l -> ordered.add(l.accountId()));
 
-        for (UUID id : ids) {
-            if (!found.containsKey(id)) {
-                throw new NotFoundException("Account not found: " + id);
-            }
+        entityManager.flush(); // never let refresh() discard an unflushed change
+        Map<UUID, Account> locked = new HashMap<>();
+        for (UUID id : ordered) {
+            Account account = accounts.findById(id)
+                    .orElseThrow(() -> new NotFoundException("Account not found: " + id));
+            entityManager.refresh(account, LockModeType.PESSIMISTIC_WRITE);
+            locked.put(id, account);
         }
-        return found;
+        return locked;
     }
 
     private void validateSingleCurrency(Map<UUID, Account> accountsById) {
         long currencies = accountsById.values().stream().map(Account::getCurrency).distinct().count();
         if (currencies > 1) {
             throw new InvalidTransactionException("All accounts in a transaction must use the same currency");
+        }
+    }
+
+    /** USER accounts may never go negative. SYSTEM accounts (e.g. EXTERNAL_BANK) can. */
+    private void validateSufficientFunds(List<EntryLine> lines, Map<UUID, Account> locked) {
+        for (EntryLine line : lines) {
+            Account account = locked.get(line.accountId());
+            if (!account.isUser() || line.amount() > 0) {
+                continue;
+            }
+            long after;
+            try {
+                after = Math.addExact(account.getBalance(), line.amount());
+            } catch (ArithmeticException e) {
+                throw new InvalidTransactionException("Entry amounts overflow");
+            }
+            if (after < 0) {
+                throw new InsufficientFundsException(account.getId(), account.getBalance(), -line.amount());
+            }
         }
     }
 }

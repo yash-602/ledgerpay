@@ -1,5 +1,6 @@
 package com.ledgerpay.ledger;
 
+import com.ledgerpay.TestData;
 import com.ledgerpay.account.Account;
 import com.ledgerpay.account.AccountService;
 import com.ledgerpay.account.SystemAccounts;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
 
 import java.util.List;
 import java.util.UUID;
@@ -16,16 +18,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
+@ActiveProfiles("test")
 class LedgerServiceTest {
 
-    @Autowired
-    LedgerService ledger;
-
-    @Autowired
-    AccountService accountService;
-
-    @Autowired
-    SystemAccounts systemAccounts;
+    @Autowired LedgerService ledger;
+    @Autowired AccountService accountService;
+    @Autowired SystemAccounts systemAccounts;
+    @Autowired LedgerEntryRepository entries;
+    @Autowired TestData data;
 
     Account bank;
     Account alice;
@@ -33,26 +33,27 @@ class LedgerServiceTest {
 
     @BeforeEach
     void setUp() {
-        bank = systemAccounts.get(SystemAccounts.EXTERNAL_BANK);
-        alice = accountService.createUserAccount("Alice", "INR");
-        bob = accountService.createUserAccount("Bob", "INR");
+        bank = systemAccounts.get(SystemAccounts.EXTERNAL_BANK, "INR");
+        alice = data.account("Alice");
+        bob = data.account("Bob");
     }
 
     @Test
-    void topUpMovesMoneyFromExternalBankToUser() {
-        long bankBefore = accountService.getBalance(bank.getId());
+    void depositMovesMoneyFromExternalBankToUserAndUpdatesCachedBalance() {
+        long bankBefore = data.balance(bank);
 
         ledger.post("Alice tops up INR 1000", List.of(
                 new EntryLine(bank.getId(), -100_000),
                 new EntryLine(alice.getId(), 100_000)));
 
-        assertThat(accountService.getBalance(alice.getId())).isEqualTo(100_000);
-        assertThat(accountService.getBalance(bank.getId())).isEqualTo(bankBefore - 100_000);
+        assertThat(data.balance(alice)).isEqualTo(100_000);
+        assertThat(data.balance(bank)).isEqualTo(bankBefore - 100_000);
+        assertThat(entries.sumByAccountId(alice.getId())).isEqualTo(100_000);
     }
 
     @Test
     void transactionCanHaveMoreThanTwoEntries() {
-        Account fees = systemAccounts.get(SystemAccounts.FEES_REVENUE);
+        Account fees = systemAccounts.get(SystemAccounts.FEES_REVENUE, "INR");
         ledger.post("top up", List.of(new EntryLine(bank.getId(), -50_000), new EntryLine(alice.getId(), 50_000)));
 
         ledger.post("Alice pays Bob 500, platform keeps 10", List.of(
@@ -60,8 +61,28 @@ class LedgerServiceTest {
                 new EntryLine(bob.getId(), 49_000),
                 new EntryLine(fees.getId(), 1_000)));
 
-        assertThat(accountService.getBalance(alice.getId())).isZero();
-        assertThat(accountService.getBalance(bob.getId())).isEqualTo(49_000);
+        assertThat(data.balance(alice)).isZero();
+        assertThat(data.balance(bob)).isEqualTo(49_000);
+    }
+
+    @Test
+    void userAccountCannotGoNegative() {
+        ledger.post("top up", List.of(new EntryLine(bank.getId(), -10_000), new EntryLine(alice.getId(), 10_000)));
+
+        assertThatThrownBy(() -> ledger.post("overdraw", List.of(
+                new EntryLine(alice.getId(), -10_001),
+                new EntryLine(bob.getId(), 10_001))))
+                .isInstanceOf(InsufficientFundsException.class);
+
+        assertThat(data.balance(alice)).isEqualTo(10_000);
+        assertThat(data.balance(bob)).isZero();
+    }
+
+    @Test
+    void systemAccountsMayGoNegative() {
+        long before = data.balance(bank);
+        ledger.post("deposit", List.of(new EntryLine(bank.getId(), -1), new EntryLine(alice.getId(), 1)));
+        assertThat(data.balance(bank)).isEqualTo(before - 1);
     }
 
     @Test
@@ -72,7 +93,7 @@ class LedgerServiceTest {
                 .isInstanceOf(InvalidTransactionException.class)
                 .hasMessageContaining("sum to zero");
 
-        assertThat(accountService.getBalance(alice.getId())).isZero();
+        assertThat(data.balance(alice)).isZero();
     }
 
     @Test
@@ -133,5 +154,6 @@ class LedgerServiceTest {
         ledger.post("t3", List.of(new EntryLine(bob.getId(), -5_000), new EntryLine(bank.getId(), 5_000)));
 
         assertThat(ledger.ledgerTotal()).isZero();
+        assertThat(entries.findUnbalancedTransactionIds()).isEmpty();
     }
 }

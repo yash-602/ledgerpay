@@ -1,7 +1,7 @@
 package com.ledgerpay.account;
 
+import com.ledgerpay.common.BusinessRuleException;
 import com.ledgerpay.common.NotFoundException;
-import com.ledgerpay.ledger.LedgerEntryRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -12,17 +12,21 @@ import java.util.UUID;
 public class AccountService {
 
     private final AccountRepository accounts;
-    private final LedgerEntryRepository entries;
+    private final SystemAccounts systemAccounts;
 
-    public AccountService(AccountRepository accounts, LedgerEntryRepository entries) {
+    public AccountService(AccountRepository accounts, SystemAccounts systemAccounts) {
         this.accounts = accounts;
-        this.entries = entries;
+        this.systemAccounts = systemAccounts;
     }
 
     /** Only USER accounts can be created through the API; SYSTEM accounts are created at startup. */
     @Transactional
     public Account createUserAccount(String name, String currency) {
-        return accounts.save(new Account(name, AccountType.USER, currency));
+        if (!systemAccounts.supportedCurrencies().contains(currency)) {
+            throw new BusinessRuleException("Unsupported currency " + currency
+                    + ". Supported: " + String.join(", ", systemAccounts.supportedCurrencies()));
+        }
+        return accounts.save(Account.user(name.trim(), currency));
     }
 
     @Transactional(readOnly = true)
@@ -32,14 +36,16 @@ public class AccountService {
     }
 
     @Transactional(readOnly = true)
-    public List<Account> list() {
-        return accounts.findAll();
+    public Account getUserAccount(UUID id) {
+        Account account = get(id);
+        if (!account.isUser()) {
+            throw new BusinessRuleException("Account " + id + " is a system account");
+        }
+        return account;
     }
 
-    /** Balance in minor units, derived from the ledger rather than read from a column. */
     @Transactional(readOnly = true)
-    public long getBalance(UUID id) {
-        get(id); // 404 if the account doesn't exist, instead of silently returning 0
-        return entries.sumByAccountId(id);
+    public List<Account> list() {
+        return accounts.findAllByOrderByTypeDescCreatedAtAsc();
     }
 }

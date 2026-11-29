@@ -7,7 +7,6 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
-import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
@@ -25,8 +24,7 @@ import java.util.UUID;
  */
 @Entity
 @Immutable
-@Table(name = "ledger_entries",
-        indexes = @Index(name = "idx_ledger_entries_account", columnList = "account_id"))
+@Table(name = "ledger_entries")
 public class LedgerEntry {
 
     @Id
@@ -48,7 +46,6 @@ public class LedgerEntry {
     private Instant createdAt;
 
     protected LedgerEntry() {
-        // required by JPA
     }
 
     LedgerEntry(JournalTransaction transaction, Account account, long amount, Instant createdAt) {
@@ -60,6 +57,10 @@ public class LedgerEntry {
 
     public UUID getId() {
         return id;
+    }
+
+    public JournalTransaction getTransaction() {
+        return transaction;
     }
 
     public Account getAccount() {

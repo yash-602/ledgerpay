@@ -1,0 +1,9 @@
+ledgerpay:
+  demo:
+    seed-data: false
+  webhooks:
+    dispatcher-enabled: false
+  fraud:
+    # Loose limits so ordinary tests are never declined; fraud tests override these.
+    velocity-max-count: 100000
+    anomaly-multiplier: 100000

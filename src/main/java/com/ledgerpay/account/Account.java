@@ -20,29 +20,59 @@ public class Account {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(nullable = false)
+    @Column(nullable = false, length = 100)
     private String name;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
     private AccountType type;
 
+    /** Set only for SYSTEM accounts, e.g. EXTERNAL_BANK. Unique per currency. */
+    @Column(name = "system_code", length = 32)
+    private String systemCode;
+
     /** ISO 4217 currency code, e.g. INR. All amounts on this account are in this currency. */
     @Column(nullable = false, length = 3)
     private String currency;
+
+    /**
+     * Cached balance in minor units. The ledger entries remain the source of truth:
+     * this column is updated in the same database transaction as every entry, and
+     * the reconciliation job verifies that it always equals the sum of the entries.
+     */
+    @Column(nullable = false)
+    private long balance;
 
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
 
     protected Account() {
-        // required by JPA
     }
 
-    public Account(String name, AccountType type, String currency) {
+    private Account(String name, AccountType type, String systemCode, String currency) {
         this.name = name;
         this.type = type;
+        this.systemCode = systemCode;
         this.currency = currency;
+        this.balance = 0;
         this.createdAt = Instant.now();
+    }
+
+    public static Account user(String name, String currency) {
+        return new Account(name, AccountType.USER, null, currency);
+    }
+
+    public static Account system(String systemCode, String currency) {
+        return new Account(systemCode, AccountType.SYSTEM, systemCode, currency);
+    }
+
+    /** Only the ledger calls this, while it holds a row lock on this account. */
+    public void applyEntry(long amount) {
+        this.balance = Math.addExact(this.balance, amount);
+    }
+
+    public boolean isUser() {
+        return type == AccountType.USER;
     }
 
     public UUID getId() {
@@ -57,8 +87,16 @@ public class Account {
         return type;
     }
 
+    public String getSystemCode() {
+        return systemCode;
+    }
+
     public String getCurrency() {
         return currency;
+    }
+
+    public long getBalance() {
+        return balance;
     }
 
     public Instant getCreatedAt() {
