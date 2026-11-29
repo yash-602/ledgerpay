@@ -7,7 +7,9 @@ sit wallet transfers with row-level locking, idempotent APIs, a card-style payme
 (authorize → capture → refund), signed webhooks delivered through a transactional outbox, rule-based fraud
 checks, and a reconciliation job that proves the books still balance.
 
-**Live demo:** _link added after deployment_ · **API docs:** `/swagger-ui.html`
+**Live demo:** https://ledgerpay-b3af.onrender.com · **API docs:** https://ledgerpay-b3af.onrender.com/swagger-ui.html
+
+_Hosted on a free instance that sleeps when idle: the first request can take up to a minute to wake it._
 
 ![Java](https://img.shields.io/badge/Java-17-orange) ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3-6db33f)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Flyway-336791) ![React](https://img.shields.io/badge/React-19-61dafb)
