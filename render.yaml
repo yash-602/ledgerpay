@@ -1,0 +1,19 @@
+# Render Blueprint: one Docker web service on the free plan.
+# The three database values are entered in the Render dashboard (sync: false),
+# so no credentials are ever stored in this repository.
+services:
+  - type: web
+    name: ledgerpay
+    runtime: docker
+    plan: free
+    healthCheckPath: /actuator/health
+    autoDeploy: true
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false

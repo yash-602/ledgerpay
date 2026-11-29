@@ -1,0 +1,9 @@
+target/
+frontend/node_modules/
+frontend/dist/
+src/main/resources/static/
+.git/
+.idea/
+.vscode/
+*.log
+loadtest-results.json
