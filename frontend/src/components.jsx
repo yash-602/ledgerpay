@@ -1,134 +1,100 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatMoney } from './money.js'
 
-export function Card({ title, subtitle, actions, children }) {
-  return (
-    <section className="card">
-      {(title || actions) && (
-        <header className="card-header">
-          <div>
-            {title && <h2>{title}</h2>}
-            {subtitle && <p className="muted">{subtitle}</p>}
-          </div>
-          {actions && <div className="card-actions">{actions}</div>}
-        </header>
-      )}
-      {children}
-    </section>
-  )
+const STAGE_LABELS = {
+  REQUEST: 'Request',
+  IDEMPOTENCY: 'Idempotency',
+  VALIDATION: 'Rules',
+  FRAUD: 'Risk',
+  LOCK: 'Lock',
+  FUNDS: 'Funds',
+  LEDGER: 'Ledger',
+  STATE: 'State',
+  OUTBOX: 'Outbox',
+  COMMIT: 'Commit',
+  ROLLBACK: 'Rollback',
 }
 
-const TONES = {
-  CREATED: 'neutral', AUTHORIZED: 'info', CAPTURED: 'good', PARTIALLY_REFUNDED: 'warn', REFUNDED: 'warn',
-  CANCELLED: 'neutral', FAILED: 'bad', PENDING: 'info', DELIVERED: 'good', APPROVE: 'good', REVIEW: 'warn',
-  DECLINE: 'bad', PASSED: 'good', USER: 'neutral', SYSTEM: 'info', DEPOSIT: 'good', WITHDRAWAL: 'warn',
-  TRANSFER: 'info', PAYMENT_AUTHORIZATION: 'info', PAYMENT_CAPTURE: 'good', PAYMENT_VOID: 'neutral',
-  PAYMENT_REFUND: 'warn', ADJUSTMENT: 'neutral',
+export function Badge({ children, tone = 'neutral' }) {
+  return <span className={`badge badge-${tone}`}>{children}</span>
 }
 
-export function Badge({ value, tone }) {
-  return <span className={`badge badge-${tone ?? TONES[value] ?? 'neutral'}`}>{String(value).replaceAll('_', ' ')}</span>
-}
-
-export function Amount({ value, currency, signed = false }) {
-  const cls = signed ? (value < 0 ? 'amount debit' : 'amount credit') : 'amount'
+export function Amount({ value, currency = 'INR', signed = false }) {
+  const cls = signed ? (value < 0 ? 'amount debit' : value > 0 ? 'amount credit' : 'amount') : 'amount'
   return <span className={cls}>{signed && value > 0 ? '+' : ''}{formatMoney(value, currency)}</span>
 }
 
-export function Stat({ label, value, hint, tone }) {
+/** HTTP status, replay flag and round-trip time for one request. */
+export function ResponseLine({ res, label }) {
+  if (!res) return null
+  const tone = res.ok ? 'good' : res.status === 409 ? 'warn' : 'bad'
   return (
-    <div className={`stat ${tone ? 'stat-' + tone : ''}`}>
-      <div className="stat-label">{label}</div>
-      <div className="stat-value">{value}</div>
-      {hint && <div className="stat-hint">{hint}</div>}
+    <div className="response-line">
+      {label && <strong>{label}</strong>}
+      <Badge tone={tone}>HTTP {res.status}</Badge>
+      {res.replayed && <Badge tone="warn">Idempotent-Replayed: true</Badge>}
+      <span className="muted small">{res.elapsedMs} ms round trip</span>
     </div>
   )
 }
 
-export function Notice({ result }) {
-  if (!result) return null
-  if (result.error) {
-    const risk = result.error.problem?.risk
-    return (
-      <div className="notice notice-bad">
-        <strong>{result.error.problem?.title ?? 'Error'}:</strong> {result.error.message}
-        {risk && <div className="notice-sub">Risk score {risk.score} ({risk.decision})</div>}
-      </div>
-    )
-  }
-  return <div className="notice notice-good">{result.message}</div>
-}
-
-/** Loads data on mount, optionally re-polls, and exposes reload(). */
-export function useData(loader, { interval } = {}) {
-  const [data, setData] = useState(null)
-  const [error, setError] = useState(null)
-  const loaderRef = useRef(loader)
-  loaderRef.current = loader
-
-  const reload = useCallback(async () => {
-    try {
-      setData(await loaderRef.current())
-      setError(null)
-    } catch (e) {
-      setError(e)
-    }
-  }, [])
-
-  useEffect(() => {
-    reload()
-    if (!interval) return undefined
-    const id = setInterval(reload, interval)
-    return () => clearInterval(id)
-  }, [reload, interval])
-
-  return { data, error, reload }
-}
-
-/** Wraps an async action with a busy flag and a success/error message. */
-export function useAction() {
-  const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState(null)
-
-  const run = useCallback(async (fn, successMessage) => {
-    setBusy(true)
-    try {
-      const value = await fn()
-      setResult({ message: typeof successMessage === 'function' ? successMessage(value) : successMessage })
-      return value
-    } catch (e) {
-      setResult({ error: e })
-      return undefined
-    } finally {
-      setBusy(false)
-    }
-  }, [])
-
-  return { busy, result, run, clear: () => setResult(null) }
-}
-
-export function AccountSelect({ accounts, value, onChange, filter = (a) => a.type === 'USER', placeholder = 'Select account' }) {
+/** The backend's own account of what it did, step by step. */
+export function TraceTimeline({ trace }) {
+  if (!trace?.length) return null
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">{placeholder}</option>
-      {accounts.filter(filter).map((a) => (
-        <option key={a.id} value={a.id}>
-          {a.name} · {formatMoney(a.balance, a.currency)}
-        </option>
+    <ol className="trace">
+      {trace.map((step, i) => (
+        <li key={i} className={`trace-step stage-${step.stage}`}>
+          <div className="trace-head">
+            <span className="stage-tag">{STAGE_LABELS[step.stage] ?? step.stage}</span>
+            <span className="trace-title">{step.title}</span>
+            <span className="trace-time">{step.atMs.toFixed(1)} ms</span>
+          </div>
+          {step.detail && step.stage !== 'REQUEST' && <div className="trace-detail">{step.detail}</div>}
+          {step.stage === 'LEDGER' && step.data?.entries && (
+            <EntriesTable entries={step.data.entries} currency={step.data.currency} />
+          )}
+        </li>
       ))}
-    </select>
+    </ol>
   )
 }
 
-export function EntryList({ entries, accountsById, currency }) {
+/** A journal transaction as debits and credits, with each balance before and after. */
+export function EntriesTable({ entries, currency }) {
+  const sum = entries.reduce((s, e) => s + e.amount, 0)
   return (
-    <ul className="entries">
-      {entries.map((e) => (
-        <li key={e.id}>
-          <span>{accountsById[e.accountId]?.name ?? e.accountId.slice(0, 8)}</span>
-          <Amount value={e.amount} currency={currency} signed />
-        </li>
-      ))}
+    <table className="entries">
+      <thead>
+        <tr><th>Account</th><th className="right">Debit</th><th className="right">Credit</th><th className="right">Balance before → after</th></tr>
+      </thead>
+      <tbody>
+        {entries.map((e, i) => (
+          <tr key={i}>
+            <td>{e.account}</td>
+            <td className="right">{e.amount < 0 ? <Amount value={e.amount} currency={currency} signed /> : ''}</td>
+            <td className="right">{e.amount > 0 ? <Amount value={e.amount} currency={currency} signed /> : ''}</td>
+            <td className="right nowrap muted">
+              {formatMoney(e.balanceBefore, currency)} → <strong>{formatMoney(e.balanceAfter, currency)}</strong>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+      <tfoot>
+        <tr><td colSpan="4" className={sum === 0 ? 'sum-ok' : 'sum-bad'}>Sum of entries: {sum} {sum === 0 ? '✓ balanced' : '✗'}</td></tr>
+      </tfoot>
+    </table>
+  )
+}
+
+export function Notice({ tone = 'info', children }) {
+  return <div className={`notice notice-${tone}`}>{children}</div>
+}
+
+/** "What to notice" bullets under a step. */
+export function Takeaways({ items }) {
+  return (
+    <ul className="takeaways">
+      {items.map((t, i) => <li key={i}>{t}</li>)}
     </ul>
   )
 }

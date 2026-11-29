@@ -1,6 +1,7 @@
 # LedgerPay
 
-A payment processing backend built on a **double-entry ledger**, with a React dashboard.
+A payment processing backend built on a **double-entry ledger**, with a React front end that shows, step by step,
+what the server does to process each request.
 
 Every money movement is recorded as debit and credit entries that sum to exactly zero. On top of the ledger
 sit wallet transfers with row-level locking, idempotent APIs, a card-style payment lifecycle
@@ -9,7 +10,14 @@ checks, and a reconciliation job that proves the books still balance.
 
 **Live demo:** https://ledgerpay-b3af.onrender.com · **API docs:** https://ledgerpay-b3af.onrender.com/swagger-ui.html
 
-_Hosted on a free instance that sleeps when idle: the first request can take up to a minute to wake it._
+The demo gives each visitor a private sandbox and has two parts:
+
+- **How a payment works**: one payment taken through create → authorize → capture → webhooks → refund → reconciliation.
+  Each step shows the server's own trace: idempotency check, risk decision, row locks taken, ledger entries with
+  balances before and after, state transition, outbox event, and commit or rollback.
+- **Failure lab**: nine scenarios that break things on purpose with real requests: double-clicked payments,
+  racing withdrawals, card-testing attacks, oversized amounts, a merchant server that is down, double capture,
+  rounding on partial refunds, an unbalanced journal entry, and a bank statement that disagrees with the ledger.
 
 ![Java](https://img.shields.io/badge/Java-17-orange) ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3-6db33f)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Flyway-336791) ![React](https://img.shields.io/badge/React-19-61dafb)
@@ -26,12 +34,13 @@ _Hosted on a free instance that sleeps when idle: the first request can take up 
 | Lost or forged webhooks | Transactional outbox, HMAC-SHA256 signatures with timestamp (replay protection), exponential backoff with jitter, dead-letter state, SSRF guard. |
 | Fraud | Amount limit, velocity and anomaly rules → approve / review / decline with a score; every decision is audited. |
 | Silent data corruption | Nightly reconciliation: ledger sums to zero, every transaction balanced, cached balances equal recomputed balances, holds equal authorized payments. Plus bank-statement matching. |
+| "What did the server actually do?" | Opt-in request tracing: send `X-Trace: true` and the response comes back as `{result, trace}`, listing every processing step with timings, including COMMIT or ROLLBACK. Zero cost when off. |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    UI[React dashboard] -->|REST + Idempotency-Key| API[Spring Boot controllers]
+    UI[React walkthrough + failure lab] -->|REST + Idempotency-Key + X-Trace| API[Spring Boot controllers]
     API --> W[Wallet service]
     API --> P[Payment service<br/>state machine]
     W --> F[Fraud rules]
@@ -83,10 +92,10 @@ mvn spring-boot:run
 For frontend development with hot reload, run `mvn spring-boot:run` and, in another terminal,
 `cd frontend && npm run dev` (http://localhost:5173, API calls are proxied to 8080).
 
-Locally the app uses an in-memory H2 database in PostgreSQL mode and seeds demo data on startup.
+Locally the app uses an in-memory H2 database in PostgreSQL mode.
 
 ```bash
-mvn test                                  # 67 tests: unit, integration, concurrency, HTTP
+mvn test                                  # 76 tests: unit, integration, concurrency, HTTP, tracing
 node scripts/loadtest.mjs http://localhost:8080 50 30 20
 ```
 
@@ -105,6 +114,9 @@ node scripts/loadtest.mjs http://localhost:8080 50 30 20
 | `POST` | `/api/reconciliation/runs` | ledger self-check |
 | `POST` | `/api/reconciliation/bank-statement` | CSV `reference,type,amount` |
 | `GET` | `/api/ledger/total` | must always be 0 |
+| `POST` | `/api/sandbox` · `/api/sandbox/accounts` | private demo accounts, funded through normal deposits |
+
+Any request can send `X-Trace: true` to get the processing trace alongside the result.
 
 Errors use RFC 7807 problem details: `400` malformed, `404` not found, `409` conflict / invalid state,
 `422` business rule (insufficient funds, risk decline, unbalanced entries).
@@ -127,9 +139,10 @@ src/main/java/com/ledgerpay/
   fraud/           risk rules and audit log
   webhook/         outbox, dispatcher, HMAC signing, SSRF guard
   reconciliation/  ledger self-checks, bank statement matching
-  dashboard/       summary endpoint for the UI
-  demo/            demo data and a demo webhook receiver
-frontend/          React + Vite dashboard
+  trace/           opt-in per-request processing trace (filter, ThreadLocal, response wrapper)
+  sandbox/         private per-visitor demo accounts
+  demo/            demo webhook receiver that verifies signatures
+frontend/          React + Vite: guided walkthrough and failure lab
 ```
 
 ## Known limitations and next steps

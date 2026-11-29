@@ -1,56 +1,38 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from './api.js'
-import { useData } from './components.jsx'
-import Overview from './pages/Overview.jsx'
-import Accounts from './pages/Accounts.jsx'
-import Transfers from './pages/Transfers.jsx'
-import Payments from './pages/Payments.jsx'
-import Webhooks from './pages/Webhooks.jsx'
-import Risk from './pages/Risk.jsx'
-import Reconciliation from './pages/Reconciliation.jsx'
+import { useSandbox } from './sandbox.js'
+import Walkthrough from './pages/Walkthrough.jsx'
+import Lab from './pages/Lab.jsx'
 
 export const GITHUB_URL = 'https://github.com/yash-602/ledgerpay'
 
 const TABS = [
-  { id: 'overview', label: 'Overview', component: Overview },
-  { id: 'accounts', label: 'Accounts', component: Accounts },
-  { id: 'transfers', label: 'Transfers', component: Transfers },
-  { id: 'payments', label: 'Payments', component: Payments },
-  { id: 'webhooks', label: 'Webhooks', component: Webhooks },
-  { id: 'risk', label: 'Risk', component: Risk },
-  { id: 'reconciliation', label: 'Reconciliation', component: Reconciliation },
+  { id: 'walkthrough', label: 'How a payment works' },
+  { id: 'lab', label: 'Failure lab' },
 ]
 
 export default function App() {
-  const [tab, setTab] = useState(() => window.location.hash.slice(1) || 'overview')
+  const [tab, setTab] = useState(() => (window.location.hash.slice(1) === 'lab' ? 'lab' : 'walkthrough'))
+  const [ledger, setLedger] = useState(null)
+  const sb = useSandbox()
+
   useEffect(() => {
-    const onHash = () => setTab(window.location.hash.slice(1) || 'overview')
+    const onHash = () => setTab(window.location.hash.slice(1) === 'lab' ? 'lab' : 'walkthrough')
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
-  const accounts = useData(() => api.get('/api/accounts'), { interval: 10000 })
-  const total = useData(() => api.get('/api/ledger/total'), { interval: 5000 })
 
-  const ctx = useMemo(() => {
-    const list = accounts.data ?? []
-    return {
-      accounts: list,
-      accountsById: Object.fromEntries(list.map((a) => [a.id, a])),
-      reloadAccounts: accounts.reload,
-      reloadAll: () => {
-        accounts.reload()
-        total.reload()
-      },
-    }
-  }, [accounts.data, accounts.reload, total.reload])
+  useEffect(() => {
+    const load = () => api.get('/api/ledger/total').then(setLedger).catch(() => {})
+    load()
+    const id = setInterval(load, 10000)
+    return () => clearInterval(id)
+  }, [])
 
   const select = (id) => {
-    setTab(id)
     window.location.hash = id
+    setTab(id)
   }
-
-  const Page = (TABS.find((t) => t.id === tab) ?? TABS[0]).component
-  const ledger = total.data
 
   return (
     <div className="app">
@@ -59,41 +41,52 @@ export default function App() {
           <div className="logo">L</div>
           <div>
             <div className="brand-name">LedgerPay</div>
-            <div className="brand-tag">Payments on a double-entry ledger</div>
+            <div className="brand-tag">What actually happens inside a payment system</div>
           </div>
         </div>
         <div className="topbar-right">
           {ledger && (
             <span className={`health ${ledger.balanced ? 'health-ok' : 'health-bad'}`}
-                  title="Sum of every ledger entry. It must always be exactly zero.">
-              {ledger.balanced ? 'Ledger balanced' : 'Ledger out of balance'} · Σ = {ledger.total}
+                  title="Sum of every entry in the whole ledger. Double-entry bookkeeping means it is always exactly zero.">
+              Σ all ledger entries = {ledger.total} {ledger.balanced ? '✓' : '✗'}
             </span>
           )}
           <a href="/swagger-ui.html" target="_blank" rel="noreferrer">API docs</a>
-          <a href={GITHUB_URL} target="_blank" rel="noreferrer">GitHub</a>
+          <a href={GITHUB_URL} target="_blank" rel="noreferrer">Source code</a>
         </div>
       </header>
 
+      <div className="intro">
+        <p>
+          LedgerPay is a payment backend built on a <strong>double-entry ledger</strong>, with row-level locking,
+          idempotency keys, a payment state machine, signed webhooks, fraud rules and reconciliation. Everything below
+          runs against the real server, and each request comes back with a <strong>trace</strong> of what the server did
+          to process it.
+        </p>
+      </div>
+
       <nav className="tabs">
         {TABS.map((t) => (
-          <button key={t.id} className={t.id === tab ? 'tab active' : 'tab'} onClick={() => select(t.id)}>
-            {t.label}
-          </button>
+          <button key={t.id} className={t.id === tab ? 'tab active' : 'tab'} onClick={() => select(t.id)}>{t.label}</button>
         ))}
       </nav>
 
-      <main className="content">
-        {accounts.error && !accounts.data ? (
+      <main>
+        {sb.error ? (
           <div className="notice notice-bad">
-            Could not reach the API. If this is the hosted demo, the free server may be waking up; retry in 30 seconds.
+            Could not reach the server. If it was asleep it may need a minute to start; please refresh shortly.
           </div>
+        ) : !sb.sandbox ? (
+          <div className="notice notice-info">Setting up your private sandbox...</div>
+        ) : tab === 'lab' ? (
+          <Lab />
         ) : (
-          <Page {...ctx} />
+          <Walkthrough sb={sb} />
         )}
       </main>
 
       <footer className="footer">
-        Spring Boot · PostgreSQL · React. Amounts are stored as integer minor units (paise).
+        Java 17 · Spring Boot · PostgreSQL · React. Amounts are stored as integer paise; each visitor gets a private sandbox.
       </footer>
     </div>
   )
