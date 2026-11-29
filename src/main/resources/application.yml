@@ -55,5 +55,3 @@ ledgerpay:
     retention: 24h
   reconciliation:
     cron: "0 0 2 * * *"
-  demo:
-    seed-data: true

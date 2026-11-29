@@ -1,6 +1,4 @@
 ledgerpay:
-  demo:
-    seed-data: false
   webhooks:
     dispatcher-enabled: false
   fraud:

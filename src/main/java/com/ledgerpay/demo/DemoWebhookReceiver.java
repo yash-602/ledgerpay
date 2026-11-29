@@ -34,7 +34,7 @@ import java.util.concurrent.ConcurrentLinkedDeque;
 @RequestMapping("/demo/webhooks")
 public class DemoWebhookReceiver {
 
-    private static final int MAX_STORED = 50;
+    private static final int MAX_STORED = 300;
     private static final Duration TOLERANCE = Duration.ofMinutes(5);
 
     private final WebhookEndpointRepository endpoints;

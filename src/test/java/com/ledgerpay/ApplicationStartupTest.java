@@ -12,8 +12,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Boots the application with its real default configuration (schedulers on, demo
- * data on) against its own empty database, the same way it starts in production.
+ * Boots the application with its real default configuration (schedulers on)
+ * against its own empty database, the same way it starts in production.
  */
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:startup;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1",
@@ -26,8 +26,9 @@ class ApplicationStartupTest {
     @Autowired ReconciliationService reconciliation;
 
     @Test
-    void startsSeedsDemoDataAndLedgerIsConsistent() {
-        assertThat(accounts.countByType(AccountType.USER)).isEqualTo(3);
+    void startsWithOnlySystemAccountsAndAConsistentLedger() {
+        assertThat(accounts.countByType(AccountType.USER)).isZero();
+        assertThat(accounts.countByType(AccountType.SYSTEM)).isEqualTo(6); // 3 per supported currency
         assertThat(ledger.ledgerTotal()).isZero();
         assertThat(reconciliation.runLedgerChecks().getStatus()).isEqualTo(ReconciliationRun.Status.PASSED);
     }
