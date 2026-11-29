@@ -1,0 +1,15 @@
+# Production profile. The database connection comes from environment variables:
+#   SPRING_DATASOURCE_URL       jdbc:postgresql://<host>/<database>?sslmode=require
+#   SPRING_DATASOURCE_USERNAME
+#   SPRING_DATASOURCE_PASSWORD
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 5
+  h2:
+    console:
+      enabled: false
+
+ledgerpay:
+  webhooks:
+    allow-private-hosts: false

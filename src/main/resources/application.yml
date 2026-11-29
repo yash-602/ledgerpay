@@ -2,17 +2,58 @@ spring:
   application:
     name: ledgerpay
   datasource:
-    url: jdbc:h2:mem:ledgerpay;DB_CLOSE_DELAY=-1
+    # H2 in PostgreSQL compatibility mode, so the same migrations run locally and in production
+    url: jdbc:h2:mem:ledgerpay;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000
     username: sa
     password:
   jpa:
     hibernate:
-      ddl-auto: create-drop
+      ddl-auto: validate
     open-in-view: false
+    properties:
+      hibernate:
+        default_batch_fetch_size: 50
+  flyway:
+    enabled: true
   h2:
     console:
-      enabled: true  
+      enabled: true
+
 server:
-  port: 8080
+  port: ${PORT:8080}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
 ledgerpay:
   default-currency: INR
+  supported-currencies: INR,USD
+  public-base-url: ${RENDER_EXTERNAL_URL:http://localhost:8080}
+  payments:
+    fee-basis-points: 200
+  fraud:
+    max-amount: 5000000
+    velocity-max-count: 5
+    velocity-window: 60s
+    anomaly-multiplier: 5
+    anomaly-min-amount: 500000
+    anomaly-min-history: 3
+  webhooks:
+    dispatcher-enabled: true
+    poll-interval: 2s
+    batch-size: 20
+    max-attempts: 8
+    base-backoff: 5s
+    max-backoff: 10m
+    request-timeout: 5s
+    allow-private-hosts: true
+  idempotency:
+    retention: 24h
+  reconciliation:
+    cron: "0 0 2 * * *"
+  demo:
+    seed-data: true
